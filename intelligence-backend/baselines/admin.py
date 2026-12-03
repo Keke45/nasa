@@ -1,6 +1,13 @@
 from django.contrib import admin
 
-from .models import BaselineSnapshot, HealthBaseline, HealthReading
+from .models import (
+    BaselineSnapshot,
+    HealthAlert,
+    HealthBaseline,
+    HealthReading,
+    Notification,
+    NotificationPreference,
+)
 
 
 @admin.register(HealthReading)
@@ -51,5 +58,57 @@ class HealthBaselineAdmin(admin.ModelAdmin):
         "baseline_status",
         "is_current",
         "astronaut_id",
+    )
+    search_fields = ("astronaut_id",)
+
+
+@admin.register(HealthAlert)
+class HealthAlertAdmin(admin.ModelAdmin):
+    list_display = (
+        "astronaut_id",
+        "metric_label",
+        "source",
+        "severity",
+        "status",
+        "recorded_at",
+        "acknowledged_by",
+        "resolved_by",
+    )
+    list_filter = ("source", "severity", "status", "astronaut_id")
+    search_fields = ("astronaut_id", "metric", "observation")
+    date_hierarchy = "recorded_at"
+
+
+@admin.register(Notification)
+class NotificationAdmin(admin.ModelAdmin):
+    list_display = (
+        "astronaut_id",
+        "channel",
+        "category",
+        "title",
+        "severity",
+        "delivery_status",
+        "is_read",
+        "created_at",
+    )
+    list_filter = (
+        "channel",
+        "category",
+        "delivery_status",
+        "is_read",
+        "astronaut_id",
+    )
+    search_fields = ("astronaut_id", "title", "body")
+
+
+@admin.register(NotificationPreference)
+class NotificationPreferenceAdmin(admin.ModelAdmin):
+    list_display = (
+        "astronaut_id",
+        "health_alerts",
+        "sleep_reminders",
+        "weekly_summary",
+        "medical_messages",
+        "updated_at",
     )
     search_fields = ("astronaut_id",)

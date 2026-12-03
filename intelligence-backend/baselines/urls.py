@@ -24,6 +24,41 @@ urlpatterns = [
         name="mission-alerts",
     ),
     path(
+        "alerts",
+        views.AlertListView.as_view(),
+        name="alert-list",
+    ),
+    path(
+        "alerts/<int:alert_id>/acknowledge",
+        views.AlertAcknowledgeView.as_view(),
+        name="alert-acknowledge",
+    ),
+    path(
+        "alerts/<int:alert_id>/resolve",
+        views.AlertResolveView.as_view(),
+        name="alert-resolve",
+    ),
+    path(
+        "alerts/<int:alert_id>/reopen",
+        views.AlertReopenView.as_view(),
+        name="alert-reopen",
+    ),
+    path(
+        "notifications/<str:astronaut_id>",
+        views.NotificationListView.as_view(),
+        name="notification-list",
+    ),
+    path(
+        "notifications/<int:notification_id>/read",
+        views.NotificationReadView.as_view(),
+        name="notification-read",
+    ),
+    path(
+        "preferences/<str:astronaut_id>",
+        views.NotificationPreferenceView.as_view(),
+        name="notification-preferences",
+    ),
+    path(
         "readings/<str:astronaut_id>",
         views.ReadingListView.as_view(),
         name="reading-list",

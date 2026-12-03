@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { getAnalysis, getReadings } from '../services/api'
 import MetricTrendChart from './MetricTrendChart'
+import { findingsFor } from '../lib/portal'
 import {
   CHART_METRICS,
   formatDate,
@@ -168,16 +169,7 @@ export default function AstronautDetail({
     )
   }, [analysis])
 
-  const flagged = useMemo(
-    () =>
-      anomalies.filter(
-        (item) =>
-          item.evaluated &&
-          item.severity !== 'NORMAL' &&
-          item.severity !== 'NOT_EVALUATED',
-      ),
-    [anomalies],
-  )
+  const flagged = useMemo(() => findingsFor(analysis), [analysis])
 
   const anomalyByMetric = useMemo(() => {
     const map = {}
@@ -188,6 +180,7 @@ export default function AstronautDetail({
   }, [anomalies])
 
   const severity =
+    summary?.overall_highest_severity ??
     summary?.anomaly?.highest_severity ??
     overviewEntry?.severity ??
     'NOT_EVALUATED'
@@ -281,10 +274,16 @@ export default function AstronautDetail({
               } usable · ${baseline?.window_days ?? '—'} day window`}
             />
             <SummaryCard
-              label="Rule alerts"
-              value={summary?.anomaly?.alert_count ?? 0}
+              label="Monitoring findings"
+              value={
+                (summary?.anomaly?.alert_count ?? 0) +
+                (summary?.clinical?.alert_count ?? 0) +
+                (ml?.is_anomaly ? 1 : 0)
+              }
               note={`Highest severity: ${
-                summary?.anomaly?.highest_severity ?? '—'
+                summary?.overall_highest_severity ??
+                summary?.anomaly?.highest_severity ??
+                '—'
               }`}
             />
             <SummaryCard
@@ -441,15 +440,15 @@ export default function AstronautDetail({
 
             {flagged.length === 0 ? (
               <p className="empty-state">
-                No rule-based alerts for this reading. All evaluated
-                metrics are within personalised thresholds.
+                No monitoring findings for this reading. Evaluated
+                metrics are within personalised and clinical thresholds.
               </p>
             ) : (
               <div className="detail-alert-list">
                 {flagged.map((item) => (
                   <article
                     className="detail-alert"
-                    key={item.metric}
+                    key={`${item.source || 'BASELINE'}-${item.metric}`}
                   >
                     <div className="alert-card-head">
                       <div>

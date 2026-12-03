@@ -217,3 +217,46 @@
     width: 100%;
   }
 }
+
+.sidebar-select {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid #dbe3ef;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #0f172a;
+  font-size: 13px;
+}
+
+.sidebar-link:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.sidebar-user {
+  display: flex;
+  flex-direction: column;
+  padding: 4px 12px 8px;
+}
+
+.sidebar-user strong {
+  font-size: 13px;
+  color: #0f172a;
+}
+
+.sidebar-user span {
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: #64748b;
+}
+
+.mission-control-bar {
+  margin-bottom: 16px;
+}
+
+.telemetry-admin-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 20px;
+  align-items: start;
+}

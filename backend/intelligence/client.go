@@ -70,6 +70,112 @@ func NewClientFromEnv() *Client {
 	)
 }
 
+// ReadingInput is a single telemetry reading forwarded to the intelligence
+// engine, which is the authoritative store for health readings.
+type ReadingInput struct {
+	AstronautID      string    `json:"astronaut_id"`
+	RecordedAt       time.Time `json:"recorded_at"`
+	HeartRate        int       `json:"heart_rate"`
+	SystolicBP       int       `json:"systolic_bp"`
+	DiastolicBP      int       `json:"diastolic_bp"`
+	BodyTemperature  float64   `json:"body_temperature"`
+	OxygenSaturation float64   `json:"oxygen_saturation"`
+	SleepDuration    float64   `json:"sleep_duration"`
+	PhysicalActivity int       `json:"physical_activity"`
+	FatigueLevel     int       `json:"fatigue_level"`
+	Source           string    `json:"source"`
+}
+
+func (c *Client) SyncReading(
+	ctx context.Context,
+	payload ReadingInput,
+) error {
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("encode intelligence reading: %w", err)
+	}
+
+	request, err := http.NewRequestWithContext(
+		ctx,
+		http.MethodPost,
+		c.BaseURL+"/api/readings",
+		bytes.NewReader(body),
+	)
+	if err != nil {
+		return fmt.Errorf("create intelligence reading request: %w", err)
+	}
+
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Accept", "application/json")
+	if c.Token != "" {
+		request.Header.Set("X-Ingest-Token", c.Token)
+	}
+
+	response, err := c.HTTPClient.Do(request)
+	if err != nil {
+		return fmt.Errorf("send intelligence reading: %w", err)
+	}
+	defer response.Body.Close()
+
+	if response.StatusCode < http.StatusOK ||
+		response.StatusCode >= http.StatusMultipleChoices {
+		detail, _ := io.ReadAll(io.LimitReader(response.Body, 512))
+		return fmt.Errorf(
+			"intelligence reading returned %d: %s",
+			response.StatusCode,
+			strings.TrimSpace(string(detail)),
+		)
+	}
+
+	io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
+	return nil
+}
+
+func (c *Client) SyncReadings(
+	ctx context.Context,
+	payload []ReadingInput,
+) error {
+	body, err := json.Marshal(map[string]any{"readings": payload})
+	if err != nil {
+		return fmt.Errorf("encode intelligence readings: %w", err)
+	}
+
+	request, err := http.NewRequestWithContext(
+		ctx,
+		http.MethodPost,
+		c.BaseURL+"/api/readings",
+		bytes.NewReader(body),
+	)
+	if err != nil {
+		return fmt.Errorf("create intelligence readings request: %w", err)
+	}
+
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Accept", "application/json")
+	if c.Token != "" {
+		request.Header.Set("X-Ingest-Token", c.Token)
+	}
+
+	response, err := c.HTTPClient.Do(request)
+	if err != nil {
+		return fmt.Errorf("send intelligence readings: %w", err)
+	}
+	defer response.Body.Close()
+
+	if response.StatusCode < http.StatusOK ||
+		response.StatusCode >= http.StatusMultipleChoices {
+		detail, _ := io.ReadAll(io.LimitReader(response.Body, 512))
+		return fmt.Errorf(
+			"intelligence readings returned %d: %s",
+			response.StatusCode,
+			strings.TrimSpace(string(detail)),
+		)
+	}
+
+	io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
+	return nil
+}
+
 func (c *Client) SyncRegistration(
 	ctx context.Context,
 	payload RegistrationPayload,

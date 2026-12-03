@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from 'react'
 import {
   buildNotifications,
   missionInfoFor,
-  PORTAL_ASTRONAUT_ID,
   profileFor,
 } from '../../lib/portal'
 import { formatRelativeTime } from '../../lib/format'
@@ -165,7 +164,7 @@ function loadTheme() {
     : 'light'
 }
 
-export default function AstronautPortal() {
+export default function AstronautPortal({ astronautId }) {
   const [view, setView] = useState('dashboard')
   const [theme, setTheme] = useState(loadTheme)
   const [analysis, setAnalysis] = useState(null)
@@ -180,6 +179,12 @@ export default function AstronautPortal() {
   const [accountMenuOpen, setAccountMenuOpen] = useState(false)
 
   const loadData = useCallback(async (isRefresh = false) => {
+    if (!astronautId) {
+      setLoading(false)
+      setError('No astronaut profile is linked to this account.')
+      return
+    }
+
     if (isRefresh) {
       setRefreshing(true)
     } else {
@@ -190,8 +195,8 @@ export default function AstronautPortal() {
 
     const [analysisResult, readingsResult, directoryResult] =
       await Promise.allSettled([
-        getAnalysis(PORTAL_ASTRONAUT_ID),
-        getReadings(PORTAL_ASTRONAUT_ID),
+        getAnalysis(astronautId),
+        getReadings(astronautId),
         getAstronautDirectory(),
       ])
 
@@ -216,7 +221,7 @@ export default function AstronautPortal() {
     if (directoryResult.status === 'fulfilled') {
       const match = directoryResult.value.find(
         (entry) =>
-          (entry.astronaut_id ?? entry.id) === PORTAL_ASTRONAUT_ID,
+          (entry.astronaut_id ?? entry.id) === astronautId,
       )
       setDirectoryEntry(match ?? null)
     } else {
@@ -226,7 +231,7 @@ export default function AstronautPortal() {
     setLastSynced(new Date().toISOString())
     setLoading(false)
     setRefreshing(false)
-  }, [])
+  }, [astronautId])
 
   useEffect(() => {
     let active = true
@@ -240,6 +245,16 @@ export default function AstronautPortal() {
     return () => {
       active = false
     }
+  }, [loadData])
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        loadData(true)
+      }
+    }, 30000)
+
+    return () => window.clearInterval(timer)
   }, [loadData])
 
   useEffect(() => {
@@ -268,7 +283,7 @@ export default function AstronautPortal() {
     }
   }, [accountMenuOpen])
 
-  const profile = profileFor(PORTAL_ASTRONAUT_ID, directoryEntry)
+  const profile = profileFor(astronautId, directoryEntry)
   const activeItem =
     ALL_VIEWS.find((item) => item.id === view) ?? ALL_VIEWS[0]
   const unreadCount = analysis
@@ -333,7 +348,12 @@ export default function AstronautPortal() {
       case 'insights':
         return <InsightsView analysis={analysis} />
       case 'notifications':
-        return <NotificationsView analysis={analysis} />
+        return (
+          <NotificationsView
+            astronautId={astronautId}
+            analysis={analysis}
+          />
+        )
       case 'history':
         return (
           <HistoryView
@@ -346,6 +366,7 @@ export default function AstronautPortal() {
         return (
           <SettingsView
             profile={profile}
+            astronautId={astronautId}
             analysis={analysis}
             readings={readings}
           />

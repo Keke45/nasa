@@ -1,5 +1,9 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { buildNotifications } from '../../lib/portal'
+import {
+  getNotifications,
+  markNotificationRead,
+} from '../../services/api'
 import PortalIcon from './PortalIcon'
 import {
   EmptyState,
@@ -17,9 +21,60 @@ const FILTERS = [
   'Monitoring',
 ]
 
-export default function NotificationsView({ analysis }) {
+export default function NotificationsView({ astronautId, analysis }) {
   const [filter, setFilter] = useState('All')
-  const notifications = buildNotifications(analysis)
+  const [stored, setStored] = useState([])
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    let active = true
+    if (!astronautId) return undefined
+
+    getNotifications(astronautId)
+      .then((body) => {
+        if (!active) return
+        setStored(body.notifications ?? [])
+        setError('')
+      })
+      .catch((err) => {
+        if (!active) return
+        setStored([])
+        setError(err.message || 'Unable to load stored notifications')
+      })
+
+    return () => {
+      active = false
+    }
+  }, [astronautId, analysis?.reading?.id])
+
+  async function handleRead(notificationId) {
+    try {
+      await markNotificationRead(notificationId)
+      setStored((current) =>
+        current.map((item) =>
+          item.id === notificationId
+            ? { ...item, is_read: true, read_at: new Date().toISOString() }
+            : item,
+        ),
+      )
+    } catch (err) {
+      setError(err.message || 'Unable to mark notification as read')
+    }
+  }
+
+  const storedNotifications = stored.map((item) => ({
+    id: `stored-${item.id}`,
+    remote_id: item.id,
+    category: item.category || 'Health alert',
+    title: item.title,
+    body: item.body,
+    timestamp: item.created_at,
+    tone: item.severity || 'NORMAL',
+    unread: !item.is_read,
+  }))
+  const notifications = storedNotifications.length
+    ? storedNotifications
+    : buildNotifications(analysis)
   const unread = notifications.filter(
     (notification) => notification.unread,
   ).length
@@ -44,6 +99,12 @@ export default function NotificationsView({ analysis }) {
               : 'No unread updates from your latest assessment.'
           }
         />
+
+        {error && (
+          <p className="alert alert-error" role="alert">
+            {error}
+          </p>
+        )}
 
         <div className="portal-toolbar notification-toolbar">
           <div className="filter-tabs" role="tablist">
@@ -81,6 +142,7 @@ export default function NotificationsView({ analysis }) {
               <NotificationItem
                 key={notification.id}
                 notification={notification}
+                onRead={handleRead}
               />
             ))}
           </ul>
@@ -115,8 +177,8 @@ export default function NotificationsView({ analysis }) {
         </div>
 
         <InfoNote>
-          Notifications are generated from your latest assessment and
-          monitoring activity. They are not a diagnosis.
+          Notifications are generated from monitoring activity and are
+          stored for review. They are decision support, not a diagnosis.
         </InfoNote>
       </Panel>
     </>

@@ -5,7 +5,14 @@ from datetime import timedelta
 from django.utils import timezone
 from rest_framework import serializers
 
-from baselines.models import BaselineSnapshot, HealthBaseline, HealthReading
+from baselines.models import (
+    BaselineSnapshot,
+    HealthAlert,
+    HealthBaseline,
+    HealthReading,
+    Notification,
+    NotificationPreference,
+)
 from ml.metrics import METRIC_COLUMNS, METRIC_RANGES, METRIC_UNITS
 from ml.trend_prediction import (
     DEFAULT_LONG_WINDOW_DAYS,
@@ -331,3 +338,90 @@ class StatisticalAnalysisQuerySerializer(serializers.Serializer):
             raise serializers.ValidationError(str(error)) from error
 
         return attrs
+
+
+
+class HealthAlertSerializer(serializers.ModelSerializer):
+    notification_count = serializers.SerializerMethodField()
+
+    class Meta:
+        model = HealthAlert
+        fields = [
+            "id",
+            "astronaut_id",
+            "recorded_at",
+            "metric",
+            "metric_label",
+            "source",
+            "severity",
+            "status",
+            "current_value",
+            "baseline_value",
+            "z_score",
+            "direction",
+            "difference",
+            "baseline_status",
+            "baseline_version",
+            "observation",
+            "reason",
+            "contributing_factors",
+            "recommended_actions",
+            "acknowledged_at",
+            "acknowledged_by",
+            "resolved_at",
+            "resolved_by",
+            "resolution_note",
+            "notification_count",
+            "created_at",
+            "updated_at",
+        ]
+
+    def get_notification_count(self, obj):
+        value = getattr(obj, "notification_count", None)
+        if value is not None:
+            return value
+        return obj.notifications.count()
+
+
+class NotificationSerializer(serializers.ModelSerializer):
+    alert = HealthAlertSerializer(read_only=True)
+
+    class Meta:
+        model = Notification
+        fields = [
+            "id",
+            "astronaut_id",
+            "alert",
+            "channel",
+            "category",
+            "title",
+            "body",
+            "severity",
+            "delivery_status",
+            "error",
+            "is_read",
+            "read_at",
+            "created_at",
+        ]
+
+
+class NotificationPreferenceSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = NotificationPreference
+        fields = [
+            "astronaut_id",
+            "health_alerts",
+            "sleep_reminders",
+            "weekly_summary",
+            "medical_messages",
+            "updated_at",
+        ]
+        read_only_fields = ["astronaut_id", "updated_at"]
+
+
+class AlertActionSerializer(serializers.Serializer):
+    note = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        max_length=2000,
+    )

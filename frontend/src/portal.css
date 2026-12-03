@@ -3437,3 +3437,18 @@ body {
     background: rgba(8, 24, 41, 0.96);
   }
 }
+
+.alert-action-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.notification-item-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  flex-shrink: 0;
+}

@@ -12,9 +12,13 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from baselines.models import HealthReading
+from baselines.models import HealthAlert, HealthReading, Notification, NotificationPreference
 from baselines.serializers import (
+    AlertActionSerializer,
     BaselineSnapshotSerializer,
+    HealthAlertSerializer,
+    NotificationPreferenceSerializer,
+    NotificationSerializer,
     CalculateBaselineSerializer,
     HealthBaselineSerializer,
     HealthReadingSerializer,
@@ -30,6 +34,13 @@ from baselines.service import (
     store_registration_reading,
 )
 from ml.metrics import METRIC_COLUMNS
+from services.alert_service import (
+    mark_alert_acknowledged,
+    mark_alert_resolved,
+    reopen_alert,
+)
+from services.analysis_pipeline import process_reading
+from services.auth import ensure_astronaut_access, require_personnel
 from services.constants import (
     BASELINE_KIND_CHOICES,
     DEFAULT_RECENT_WINDOW_DAYS,
@@ -54,6 +65,12 @@ DASHBOARD_SEVERITY_RANK = {
 
 
 class PublicAPIView(APIView):
+    """Authenticated API surface guarded by shared bearer tokens."""
+
+
+class IngestAPIView(APIView):
+    """Machine-to-machine ingest guarded by the ingest token."""
+
     authentication_classes = []
     permission_classes = [AllowAny]
 
@@ -147,6 +164,7 @@ def _baseline_payload(astronaut_id, baselines, snapshot):
 
 class BaselineListView(PublicAPIView):
     def get(self, request, astronaut_id):
+        ensure_astronaut_access(request, astronaut_id)
         kind, error = _valid_kind(
             request.query_params.get("kind")
             or request.query_params.get("baseline_kind")
@@ -177,6 +195,7 @@ class BaselineListView(PublicAPIView):
 
 class BaselineCalculateView(PublicAPIView):
     def post(self, request, astronaut_id):
+        ensure_astronaut_access(request, astronaut_id)
         if not isinstance(request.data, dict):
             return Response(
                 {"detail": "Request body must be a JSON object"},
@@ -220,6 +239,7 @@ class BaselineCalculateView(PublicAPIView):
 
 class BaselineHistoryView(PublicAPIView):
     def get(self, request, astronaut_id):
+        ensure_astronaut_access(request, astronaut_id)
         kind, error = _valid_kind(
             request.query_params.get("kind")
             or request.query_params.get("baseline_kind")
@@ -288,7 +308,7 @@ class BaselineHistoryView(PublicAPIView):
         })
 
 
-class ReadingIngestView(PublicAPIView):
+class ReadingIngestView(IngestAPIView):
     def post(self, request):
         if not _ingest_token_valid(request):
             return Response(
@@ -338,6 +358,7 @@ class ReadingIngestView(PublicAPIView):
 
         created = 0
         updated = 0
+        latest_by_astronaut = {}
 
         with transaction.atomic():
             for data in validated:
@@ -348,25 +369,62 @@ class ReadingIngestView(PublicAPIView):
                 }
                 defaults["source"] = data.get("source", "external")
 
-                _, was_created = HealthReading.objects.update_or_create(
+                reading, was_created = HealthReading.objects.update_or_create(
                     astronaut_id=data["astronaut_id"],
                     recorded_at=data["recorded_at"],
                     defaults=defaults,
                 )
+
+                current = latest_by_astronaut.get(reading.astronaut_id)
+                if current is None or (
+                    reading.recorded_at, reading.id
+                ) > (current.recorded_at, current.id):
+                    latest_by_astronaut[reading.astronaut_id] = reading
 
                 if was_created:
                     created += 1
                 else:
                     updated += 1
 
+        analyses = []
+        for reading in latest_by_astronaut.values():
+            try:
+                result = process_reading(reading)
+            except Exception as error:
+                logger.exception(
+                    "Post-ingest analysis failed for %s",
+                    reading.astronaut_id,
+                )
+                analyses.append({
+                    "astronaut_id": reading.astronaut_id,
+                    "reading_id": reading.id,
+                    "error": str(error),
+                })
+                continue
+
+            analyses.append({
+                "astronaut_id": result["astronaut_id"],
+                "reading_id": result["reading_id"],
+                "baseline_version": result["baseline_version"],
+                "model": result["model"],
+                "alerts_created": sum(
+                    1 for alert in result["alerts"] if alert["created"]
+                ),
+                "alert_count": len(result["alerts"]),
+                "requires_review": result["analysis"]["summary"][
+                    "requires_review"
+                ],
+            })
+
         return Response({
             "created": created,
             "updated": updated,
             "total": len(validated),
+            "analyses": analyses,
         }, status=status.HTTP_201_CREATED)
 
 
-class RegistrationIntakeView(PublicAPIView):
+class RegistrationIntakeView(IngestAPIView):
     def post(self, request):
         if not _ingest_token_valid(request):
             return Response(
@@ -405,10 +463,30 @@ class RegistrationIntakeView(PublicAPIView):
                 f"Personal baselines need at least "
                 f"{MIN_SAMPLES_INSUFFICIENT}."
             )
-        warnings.append(
-            "Registration data was stored but baselines were not "
-            "recalculated."
+
+        pipeline_result = None
+        try:
+            pipeline_result = process_reading(
+                reading, source="registration"
+            )
+        except Exception as error:
+            logger.exception(
+                "Registration analysis failed for %s", astronaut_id
+            )
+            warnings.append(
+                "Registration data was stored but automatic analysis "
+                f"failed: {error}"
+            )
+
+        baseline_version = (
+            pipeline_result["baseline_version"]
+            if pipeline_result is not None else None
         )
+        if baseline_version is None:
+            warnings.append(
+                "Baselines will be calculated after another reading is "
+                "available."
+            )
 
         response_data = {
             "astronaut_id": astronaut_id,
@@ -417,11 +495,20 @@ class RegistrationIntakeView(PublicAPIView):
             "baseline": {
                 "readings_available": readings_available,
                 "minimum_for_provisional": MIN_SAMPLES_INSUFFICIENT,
-                "calculation_required": True,
+                "calculation_required": baseline_version is None,
+                "version": baseline_version,
             },
             "missing_metrics": missing_metrics,
             "warnings": warnings,
         }
+        if pipeline_result is not None:
+            response_data["analysis"] = {
+                "alerts": pipeline_result["alerts"],
+                "requires_review": pipeline_result["analysis"][
+                    "summary"
+                ]["requires_review"],
+                "model": pipeline_result["model"],
+            }
 
         return Response(
             response_data,
@@ -435,6 +522,7 @@ class RegistrationIntakeView(PublicAPIView):
 
 class ReadingListView(PublicAPIView):
     def get(self, request, astronaut_id):
+        ensure_astronaut_access(request, astronaut_id)
         queryset = HealthReading.objects.filter(
             astronaut_id=str(astronaut_id)
         ).order_by("recorded_at")
@@ -481,6 +569,7 @@ class ReadingListView(PublicAPIView):
 
 class StatisticalAnalysisView(PublicAPIView):
     def get(self, request, astronaut_id):
+        ensure_astronaut_access(request, astronaut_id)
         serializer = StatisticalAnalysisQuerySerializer(
             data=request.query_params
         )
@@ -559,6 +648,28 @@ def _compact_alert(item, astronaut_id, recorded_at, baseline_version):
             item.get("outside_observed_range")
         ),
         "reason": item.get("reason") or "",
+    }
+
+
+def _ml_compact_alert(item, astronaut_id, recorded_at, baseline_version):
+    return {
+        "astronaut_id": str(astronaut_id),
+        "recorded_at": recorded_at,
+        "metric": "ml_anomaly",
+        "metric_label": "Multivariate health pattern",
+        "unit": "",
+        "severity": "ANOMALY",
+        "current_value": None,
+        "baseline_value": None,
+        "z_score": None,
+        "direction": "",
+        "difference": None,
+        "baseline_status": "",
+        "baseline_version": baseline_version,
+        "outside_observed_range": False,
+        "reason": item.get("reason") or (
+            "The personal ML model flagged this reading as unusual."
+        ),
     }
 
 
@@ -650,6 +761,19 @@ def _dashboard_entry(stats):
             and item.get("severity")
             not in {None, "NORMAL", "NOT_EVALUATED"}
         ]
+        alerts.extend(
+            _compact_alert(
+                item, astronaut_id, recorded_at, baseline_version
+            )
+            for item in (analysis.get("clinical_findings") or [])
+        )
+        if (analysis.get("ml_anomaly") or {}).get("is_anomaly") is True:
+            alerts.append(_ml_compact_alert(
+                analysis["ml_anomaly"],
+                astronaut_id,
+                recorded_at,
+                baseline_version,
+            ))
 
         trends = {
             metric: {
@@ -663,8 +787,12 @@ def _dashboard_entry(stats):
             for metric, trend in (analysis.get("trends") or {}).items()
         }
 
-        severity = anomaly_summary.get("highest_severity")
-        severity = severity or "NOT_EVALUATED"
+        clinical_summary = summary.get("clinical") or {}
+        severity = (
+            summary.get("overall_highest_severity")
+            or anomaly_summary.get("highest_severity")
+            or "NOT_EVALUATED"
+        )
 
         return {
             "astronaut_id": str(astronaut_id),
@@ -681,7 +809,15 @@ def _dashboard_entry(stats):
                 "metric_count": baseline.get("metric_count"),
             },
             "severity": severity,
-            "alert_count": anomaly_summary.get("alert_count", 0),
+            "alert_count": (
+                anomaly_summary.get("alert_count", 0)
+                + clinical_summary.get("alert_count", 0)
+                + (
+                    1
+                    if ml_summary.get("is_anomaly") is True
+                    else 0
+                )
+            ),
             "requires_review": bool(
                 summary.get("requires_review")
             ),
@@ -802,11 +938,13 @@ def _build_mission_overview():
 
 class MissionOverviewView(PublicAPIView):
     def get(self, request):
+        require_personnel(request)
         return Response(_build_mission_overview())
 
 
 class MissionAlertsView(PublicAPIView):
     def get(self, request):
+        require_personnel(request)
         overview = _build_mission_overview()
         alerts = overview["alerts"]
 
@@ -838,3 +976,198 @@ class MissionAlertsView(PublicAPIView):
             "summary": summary,
             "alerts": alerts,
         })
+
+
+class AlertListView(PublicAPIView):
+    def get(self, request):
+        require_personnel(request)
+        queryset = HealthAlert.objects.annotate(
+            notification_count=Count("notifications")
+        )
+
+        astronaut_id = request.query_params.get("astronaut_id")
+        if astronaut_id:
+            queryset = queryset.filter(astronaut_id=astronaut_id)
+
+        severity = request.query_params.get("severity")
+        if severity:
+            queryset = queryset.filter(severity=str(severity).upper())
+
+        alert_status = request.query_params.get("status")
+        if alert_status:
+            normalized = str(alert_status).upper()
+            if normalized == "ACTIVE":
+                queryset = queryset.filter(
+                    status__in=[
+                        HealthAlert.STATUS_NEW,
+                        HealthAlert.STATUS_ACKNOWLEDGED,
+                    ]
+                )
+            elif normalized != "ALL":
+                queryset = queryset.filter(status=normalized)
+
+        try:
+            limit = int(request.query_params.get("limit", 200))
+        except (TypeError, ValueError):
+            return Response(
+                {"detail": "limit must be an integer"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        limit = max(1, min(limit, 500))
+
+        alerts = list(queryset[:limit])
+        serializer = HealthAlertSerializer(alerts, many=True)
+        return Response({
+            "alerts": serializer.data,
+            "total": len(alerts),
+        })
+
+
+def _get_alert(alert_id):
+    try:
+        return HealthAlert.objects.get(pk=alert_id)
+    except HealthAlert.DoesNotExist:
+        return None
+
+
+def _actor(request):
+    payload = getattr(request, "auth", None) or {}
+    return payload.get("sub") or "personnel"
+
+
+class AlertAcknowledgeView(PublicAPIView):
+    def post(self, request, alert_id):
+        require_personnel(request)
+        alert = _get_alert(alert_id)
+        if alert is None:
+            return Response(
+                {"detail": "Alert not found"},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        serializer = AlertActionSerializer(data=request.data or {})
+        serializer.is_valid(raise_exception=True)
+        mark_alert_acknowledged(
+            alert,
+            _actor(request),
+            serializer.validated_data.get("note", ""),
+        )
+        return Response(HealthAlertSerializer(alert).data)
+
+
+class AlertResolveView(PublicAPIView):
+    def post(self, request, alert_id):
+        require_personnel(request)
+        alert = _get_alert(alert_id)
+        if alert is None:
+            return Response(
+                {"detail": "Alert not found"},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        serializer = AlertActionSerializer(data=request.data or {})
+        serializer.is_valid(raise_exception=True)
+        mark_alert_resolved(
+            alert,
+            _actor(request),
+            serializer.validated_data.get("note", ""),
+        )
+        return Response(HealthAlertSerializer(alert).data)
+
+
+class AlertReopenView(PublicAPIView):
+    def post(self, request, alert_id):
+        require_personnel(request)
+        alert = _get_alert(alert_id)
+        if alert is None:
+            return Response(
+                {"detail": "Alert not found"},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        reopen_alert(alert)
+        return Response(HealthAlertSerializer(alert).data)
+
+
+class NotificationListView(PublicAPIView):
+    def get(self, request, astronaut_id=None):
+        astronaut_id = (
+            astronaut_id
+            or request.query_params.get("astronaut_id")
+        )
+        payload = getattr(request, "auth", None) or {}
+
+        if not astronaut_id and payload.get("role") == "ASTRONAUT":
+            astronaut_id = payload.get("astronaut_id")
+
+        if not astronaut_id:
+            return Response(
+                {"detail": "astronaut_id is required"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        ensure_astronaut_access(request, astronaut_id)
+
+        queryset = Notification.objects.filter(
+            astronaut_id=str(astronaut_id)
+        ).select_related("alert")
+
+        if request.query_params.get("unread") in {"1", "true", "True"}:
+            queryset = queryset.filter(is_read=False)
+
+        unread_count = queryset.filter(is_read=False).count()
+        notifications = list(queryset[:100])
+
+        return Response({
+            "astronaut_id": str(astronaut_id),
+            "unread_count": unread_count,
+            "notifications": NotificationSerializer(
+                notifications, many=True
+            ).data,
+        })
+
+
+class NotificationReadView(PublicAPIView):
+    def post(self, request, notification_id):
+        try:
+            notification = Notification.objects.get(
+                pk=notification_id
+            )
+        except Notification.DoesNotExist:
+            return Response(
+                {"detail": "Notification not found"},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        ensure_astronaut_access(request, notification.astronaut_id)
+        if not notification.is_read:
+            notification.is_read = True
+            notification.read_at = timezone.now()
+            notification.save(update_fields=["is_read", "read_at"])
+
+        return Response(NotificationSerializer(notification).data)
+
+
+class NotificationPreferenceView(PublicAPIView):
+    def get(self, request, astronaut_id):
+        ensure_astronaut_access(request, astronaut_id)
+        preference, _ = NotificationPreference.objects.get_or_create(
+            astronaut_id=str(astronaut_id)
+        )
+        return Response(
+            NotificationPreferenceSerializer(preference).data
+        )
+
+    def put(self, request, astronaut_id):
+        ensure_astronaut_access(request, astronaut_id)
+        preference, _ = NotificationPreference.objects.get_or_create(
+            astronaut_id=str(astronaut_id)
+        )
+        serializer = NotificationPreferenceSerializer(
+            preference,
+            data=request.data,
+            partial=True,
+        )
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data)

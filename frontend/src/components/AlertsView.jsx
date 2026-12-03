@@ -6,6 +6,11 @@ import {
   SEVERITY_LABEL,
   statusClass,
 } from '../lib/format'
+import {
+  acknowledgeAlert,
+  resolveAlert,
+  reopenAlert,
+} from '../services/api'
 
 function displayName(astronautId, directory) {
   return directory[astronautId]?.full_name || astronautId
@@ -28,7 +33,14 @@ function SummaryCard({ label, value, note, tone }) {
   )
 }
 
-function AlertCard({ alert, directory, onSelectAstronaut }) {
+function AlertCard({
+  alert,
+  directory,
+  onSelectAstronaut,
+  onAcknowledge,
+  onResolve,
+  onReopen,
+}) {
   const mission = missionLabel(alert.astronaut_id, directory)
 
   return (
@@ -39,7 +51,13 @@ function AlertCard({ alert, directory, onSelectAstronaut }) {
     >
       <div className="alert-card-head">
         <div>
-          <p className="eyebrow">Health insight</p>
+          <p className="eyebrow">
+            {alert.source === 'CLINICAL'
+              ? 'Clinical threshold'
+              : alert.source === 'ML'
+                ? 'ML pattern'
+                : 'Health insight'}
+          </p>
           <h3>
             {displayName(alert.astronaut_id, directory)} ·{' '}
             {alert.metric_label}
@@ -124,13 +142,42 @@ function AlertCard({ alert, directory, onSelectAstronaut }) {
             : ''}{' '}
           · Reading {formatDate(alert.recorded_at)}
         </span>
-        <button
-          className="secondary-button"
-          type="button"
-          onClick={() => onSelectAstronaut(alert.astronaut_id)}
-        >
-          View astronaut
-        </button>
+        <div className="alert-action-buttons">
+          {onAcknowledge && alert.id && alert.status === 'NEW' && (
+            <button
+              className="secondary-button"
+              type="button"
+              onClick={() => onAcknowledge(alert.id)}
+            >
+              Acknowledge
+            </button>
+          )}
+          {onResolve && alert.id && alert.status !== 'RESOLVED' && (
+            <button
+              className="secondary-button"
+              type="button"
+              onClick={() => onResolve(alert.id)}
+            >
+              Resolve
+            </button>
+          )}
+          {onReopen && alert.id && alert.status !== 'NEW' && (
+            <button
+              className="secondary-button"
+              type="button"
+              onClick={() => onReopen(alert.id)}
+            >
+              Reopen
+            </button>
+          )}
+          <button
+            className="secondary-button"
+            type="button"
+            onClick={() => onSelectAstronaut(alert.astronaut_id)}
+          >
+            View astronaut
+          </button>
+        </div>
       </div>
     </article>
   )
@@ -140,29 +187,54 @@ export default function AlertsView({
   overview,
   directory,
   onSelectAstronaut,
+  alerts: providedAlerts,
+  onAlertAction,
 }) {
   const [severityFilter, setSeverityFilter] = useState('ALL')
+  const [statusFilter, setStatusFilter] = useState('ACTIVE')
   const [query, setQuery] = useState('')
+  const [actionError, setActionError] = useState('')
+  const [busyId, setBusyId] = useState(null)
 
   const alerts = useMemo(
-    () => overview?.alerts ?? [],
-    [overview],
+    () => providedAlerts ?? overview?.alerts ?? [],
+    [overview, providedAlerts],
   )
 
+  async function runAction(alertId, action) {
+    setBusyId(alertId)
+    setActionError('')
+    try {
+      if (action === 'acknowledge') await acknowledgeAlert(alertId)
+      if (action === 'resolve') await resolveAlert(alertId)
+      if (action === 'reopen') await reopenAlert(alertId)
+      onAlertAction?.()
+    } catch (error) {
+      setActionError(error.message || 'Unable to update alert')
+    } finally {
+      setBusyId(null)
+    }
+  }
+
   const summary = useMemo(() => {
+    const activeAlerts = alerts.filter((alert) =>
+      alert.status
+        ? ['NEW', 'ACKNOWLEDGED'].includes(alert.status)
+        : true,
+    )
     const astronauts = new Set(
-      alerts.map((alert) => alert.astronaut_id),
+      activeAlerts.map((alert) => alert.astronaut_id),
     )
 
     return {
-      total: alerts.length,
-      severe: alerts.filter(
+      total: activeAlerts.length,
+      severe: activeAlerts.filter(
         (alert) => alert.severity === 'SEVERE',
       ).length,
-      anomaly: alerts.filter(
+      anomaly: activeAlerts.filter(
         (alert) => alert.severity === 'ANOMALY',
       ).length,
-      watch: alerts.filter(
+      watch: activeAlerts.filter(
         (alert) => alert.severity === 'WATCH',
       ).length,
       astronauts: astronauts.size,
@@ -180,6 +252,14 @@ export default function AlertsView({
         return false
       }
 
+      if (statusFilter !== 'ALL') {
+        const active = ['NEW', 'ACKNOWLEDGED'].includes(alert.status)
+        if (statusFilter === 'ACTIVE' && !active) return false
+        if (statusFilter === 'RESOLVED' && alert.status !== 'RESOLVED') {
+          return false
+        }
+      }
+
       if (!needle) {
         return true
       }
@@ -195,7 +275,7 @@ export default function AlertsView({
 
       return haystack.includes(needle)
     })
-  }, [alerts, directory, query, severityFilter])
+  }, [alerts, directory, query, severityFilter, statusFilter])
 
   if (!overview) {
     return (
@@ -241,8 +321,7 @@ export default function AlertsView({
             <p className="section-note">
               Each finding explains the measurement, the personal
               baseline and the factors that contributed to it. Status
-              reflects the latest analysis; acknowledgement tracking is
-              not stored yet.
+              shows the persisted lifecycle status where available.
             </p>
           </div>
           <span className="last-updated">
@@ -270,7 +349,21 @@ export default function AlertsView({
             <option value="ANOMALY">Anomaly</option>
             <option value="WATCH">Watch</option>
           </select>
+          <select
+            value={statusFilter}
+            onChange={(event) => setStatusFilter(event.target.value)}
+            aria-label="Filter alerts by status"
+          >
+            <option value="ACTIVE">Active</option>
+            <option value="RESOLVED">Resolved</option>
+            <option value="ALL">All statuses</option>
+          </select>
         </div>
+        {actionError && (
+          <p className="alert alert-error" role="alert">
+            {actionError}
+          </p>
+        )}
 
         {filteredAlerts.length === 0 ? (
           <p className="empty-state">
@@ -281,10 +374,25 @@ export default function AlertsView({
           <div className="alert-stream">
             {filteredAlerts.map((alert) => (
               <AlertCard
-                key={`${alert.astronaut_id}-${alert.metric}`}
+                key={alert.id || `${alert.astronaut_id}-${alert.metric}-${alert.recorded_at}`}
                 alert={alert}
                 directory={directory}
                 onSelectAstronaut={onSelectAstronaut}
+                onAcknowledge={
+                  busyId === alert.id
+                    ? null
+                    : (id) => runAction(id, 'acknowledge')
+                }
+                onResolve={
+                  busyId === alert.id
+                    ? null
+                    : (id) => runAction(id, 'resolve')
+                }
+                onReopen={
+                  busyId === alert.id
+                    ? null
+                    : (id) => runAction(id, 'reopen')
+                }
               />
             ))}
           </div>

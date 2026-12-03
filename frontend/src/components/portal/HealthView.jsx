@@ -57,7 +57,8 @@ export default function HealthView({
 
         <InfoNote>
           Status labels compare the latest reading with your own
-          personal baseline. They are not a clinical diagnosis.
+          personal baseline and fixed clinical safety thresholds.
+          They are decision support only, not a clinical diagnosis.
         </InfoNote>
       </Panel>
 
@@ -83,11 +84,15 @@ export default function HealthView({
             </p>
           </article>
           <article className="health-summary-card">
-            <span>Rule-based alerts</span>
-            <strong>{analysis.summary.anomaly.alert_count}</strong>
+            <span>Monitoring findings</span>
+            <strong>
+              {(analysis.summary.anomaly?.alert_count ?? 0) +
+                (analysis.summary.clinical?.alert_count ?? 0)}
+            </strong>
             <p>
               Highest severity:{' '}
-              {analysis.summary.anomaly.highest_severity}
+              {analysis.summary.overall_highest_severity ??
+                analysis.summary.anomaly?.highest_severity}
             </p>
           </article>
           <article className="health-summary-card">

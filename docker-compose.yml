@@ -1,0 +1,67 @@
+name: astra-health
+
+services:
+  go-backend:
+    build:
+      context: ./backend
+    image: astra/go-backend:latest
+    environment:
+      INTELLIGENCE_BASE_URL: http://intelligence:8000
+      INTELLIGENCE_INGEST_TOKEN: ${INTELLIGENCE_INGEST_TOKEN:-}
+      AUTH_SECRET: ${AUTH_SECRET:-change-me-shared-auth-secret}
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-ChangeMe123!}
+    volumes:
+      - go_data:/app/data
+    ports:
+      - "${GO_BACKEND_PORT:-8080}:8080"
+    depends_on:
+      intelligence:
+        condition: service_healthy
+    restart: unless-stopped
+
+  intelligence:
+    build:
+      context: ./intelligence-backend
+    image: astra/intelligence:latest
+    environment:
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:-change-me-in-production}
+      DJANGO_DEBUG: ${DJANGO_DEBUG:-0}
+      DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1,intelligence}
+      DJANGO_CORS_ALLOWED_ORIGINS: ${DJANGO_CORS_ALLOWED_ORIGINS:-http://localhost,http://localhost:5173,http://127.0.0.1:5173}
+      DJANGO_DB_PATH: /app/data/db.sqlite3
+      INTELLIGENCE_INGEST_TOKEN: ${INTELLIGENCE_INGEST_TOKEN:-}
+      AUTH_SECRET: ${AUTH_SECRET:-change-me-shared-auth-secret}
+      INTELLIGENCE_MODEL_DIR: /app/trained_models/anomaly
+      EMAIL_BACKEND: ${EMAIL_BACKEND:-django.core.mail.backends.console.EmailBackend}
+      DEFAULT_FROM_EMAIL: ${DEFAULT_FROM_EMAIL:-astra@localhost}
+      EMAIL_HOST: ${EMAIL_HOST:-localhost}
+      EMAIL_PORT: ${EMAIL_PORT:-25}
+      EMAIL_HOST_USER: ${EMAIL_HOST_USER:-}
+      EMAIL_HOST_PASSWORD: ${EMAIL_HOST_PASSWORD:-}
+      EMAIL_USE_TLS: ${EMAIL_USE_TLS:-0}
+      EMAIL_USE_SSL: ${EMAIL_USE_SSL:-0}
+      MISSION_ALERT_EMAILS: ${MISSION_ALERT_EMAILS:-}
+    volumes:
+      - intelligence_data:/app/data
+      - ./intelligence-backend/trained_models:/app/trained_models
+    ports:
+      - "${INTELLIGENCE_PORT:-8000}:8000"
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+    image: astra/frontend:latest
+    ports:
+      - "${FRONTEND_PORT:-80}:80"
+    depends_on:
+      go-backend:
+        condition: service_healthy
+      intelligence:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  go_data:
+  intelligence_data:

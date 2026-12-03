@@ -5,9 +5,6 @@ import {
   severityRank,
 } from './format'
 
-export const PORTAL_ASTRONAUT_ID =
-  import.meta.env.VITE_PORTAL_ASTRONAUT_ID || 'AST-001'
-
 export const KEY_METRICS = [
   'heart_rate',
   'oxygen_saturation',
@@ -221,6 +218,50 @@ export function anomalyFor(analysis, metric) {
   )
 }
 
+export function clinicalFor(analysis, metric) {
+  return (
+    analysis?.clinical_findings?.find(
+      (item) => item.metric === metric,
+    ) ?? null
+  )
+}
+
+export function findingsFor(analysis) {
+  const baseline = (analysis?.anomalies || []).filter(
+    (item) =>
+      item.evaluated &&
+      item.severity !== 'NORMAL' &&
+      item.severity !== 'NOT_EVALUATED',
+  )
+  const clinical = (analysis?.clinical_findings || []).map(
+    (item) => ({ ...item, source: 'CLINICAL' }),
+  )
+  const ml = analysis?.ml_anomaly?.is_anomaly
+    ? [
+        {
+          metric: 'ml_anomaly',
+          metric_label: 'Multivariate health pattern',
+          severity: 'ANOMALY',
+          direction: null,
+          difference: null,
+          current_value: null,
+          baseline_value: null,
+          z_score: null,
+          unit: '',
+          reason:
+            analysis.ml_anomaly.reason ||
+            'The personal ML model flagged this reading as unusual.',
+          source: 'ML',
+        },
+      ]
+    : []
+
+  return [...baseline, ...clinical, ...ml].sort(
+    (left, right) =>
+      severityRank(left.severity) - severityRank(right.severity),
+  )
+}
+
 export function trendFor(analysis, metric) {
   return analysis?.trends?.[metric] ?? null
 }
@@ -231,8 +272,15 @@ export function latestValue(analysis, metric) {
 
 export function assessmentFor(analysis, metric) {
   const anomaly = anomalyFor(analysis, metric)
-  const severity = anomaly?.evaluated
-    ? anomaly.severity
+  const clinical = clinicalFor(analysis, metric)
+  const candidates = [
+    anomaly?.evaluated ? anomaly.severity : null,
+    clinical?.severity ?? null,
+  ].filter(Boolean)
+  const severity = candidates.length
+    ? candidates.sort(
+        (left, right) => severityRank(left) - severityRank(right),
+      )[0]
     : 'NOT_EVALUATED'
   let label = STATUS_COPY[severity]?.label ?? severity
 
@@ -253,7 +301,9 @@ export function assessmentFor(analysis, metric) {
 
 export function healthStatusFor(analysis) {
   const ruleSeverity =
-    analysis?.summary?.anomaly?.highest_severity ?? 'NOT_EVALUATED'
+    analysis?.summary?.overall_highest_severity ??
+    analysis?.summary?.anomaly?.highest_severity ??
+    'NOT_EVALUATED'
   const mlStatus = analysis?.ml_anomaly?.status
   const severity =
     ruleSeverity === 'NORMAL' && mlStatus === 'ANOMALY'
@@ -310,17 +360,7 @@ export function recommendationFor(metric, direction, severity) {
 }
 
 export function buildInsights(analysis) {
-  const flagged = (analysis?.anomalies || [])
-    .filter(
-      (item) =>
-        item.evaluated &&
-        item.severity !== 'NORMAL' &&
-        item.severity !== 'NOT_EVALUATED',
-    )
-    .sort(
-      (left, right) =>
-        severityRank(left.severity) - severityRank(right.severity),
-    )
+  const flagged = findingsFor(analysis)
 
   if (flagged.length === 0) {
     return [
@@ -345,13 +385,16 @@ export function buildInsights(analysis) {
   }
 
   return flagged.map((item) => ({
-    id: item.metric,
+    id: `${item.source || 'BASELINE'}-${item.metric}`,
     severity: item.severity,
     metric: item.metric,
     metric_label: item.metric_label,
-    title: `${item.metric_label} ${
-      item.direction ? item.direction.toLowerCase() : 'deviation'
-    } baseline`,
+    source: item.source || 'BASELINE',
+    title: item.source === 'CLINICAL'
+      ? `${item.metric_label} clinical threshold`
+      : `${item.metric_label} ${
+          item.direction ? item.direction.toLowerCase() : 'deviation'
+        } baseline`,
     observation: observationForAnomaly(item),
     recommendation: recommendationFor(
       item.metric,
@@ -377,17 +420,7 @@ export function buildNotifications(analysis) {
 
   const status = healthStatusFor(analysis)
   const timestamp = reading.recorded_at
-  const flagged = (analysis?.anomalies || [])
-    .filter(
-      (item) =>
-        item.evaluated &&
-        item.severity !== 'NORMAL' &&
-        item.severity !== 'NOT_EVALUATED',
-    )
-    .sort(
-      (left, right) =>
-        severityRank(left.severity) - severityRank(right.severity),
-    )
+  const flagged = findingsFor(analysis)
 
   notifications.push({
     id: `assessment-${reading.id}`,
@@ -402,11 +435,13 @@ export function buildNotifications(analysis) {
 
   flagged.forEach((item, index) => {
     notifications.push({
-      id: `alert-${reading.id}-${item.metric}`,
+      id: `alert-${reading.id}-${item.source || 'BASELINE'}-${item.metric}`,
       category: 'Health alert',
-      title: `${item.metric_label} ${
-        item.direction ? item.direction.toLowerCase() : 'deviation'
-      } baseline`,
+      title: item.source === 'CLINICAL'
+        ? `${item.metric_label} clinical threshold`
+        : `${item.metric_label} ${
+            item.direction ? item.direction.toLowerCase() : 'deviation'
+          } baseline`,
       body: observationForAnomaly(item),
       timestamp,
       order: 1 + index,

@@ -279,7 +279,7 @@ const NOTIFICATION_ICONS = {
   Message: 'message',
 }
 
-export function NotificationItem({ notification }) {
+export function NotificationItem({ notification, onRead }) {
   return (
     <li className="notification-item">
       <span className="notification-icon">
@@ -299,9 +299,20 @@ export function NotificationItem({ notification }) {
         <strong>{notification.title}</strong>
         <p>{notification.body}</p>
       </div>
-      {notification.unread && (
-        <span className="unread-dot" aria-label="Unread" />
-      )}
+      <div className="notification-item-actions">
+        {onRead && notification.remote_id && (
+          <button
+            className="link-button"
+            type="button"
+            onClick={() => onRead(notification.remote_id)}
+          >
+            Mark read
+          </button>
+        )}
+        {notification.unread && (
+          <span className="unread-dot" aria-label="Unread" />
+        )}
+      </div>
     </li>
   )
 }

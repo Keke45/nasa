@@ -1,0 +1,122 @@
+.login-screen {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background:
+    radial-gradient(circle at 20% 20%, rgba(56, 189, 248, 0.12), transparent 45%),
+    radial-gradient(circle at 80% 80%, rgba(16, 185, 129, 0.1), transparent 45%),
+    #060b16;
+  color: #e2e8f0;
+}
+
+.login-card {
+  width: min(100%, 380px);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 32px;
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  border-radius: 16px;
+  background: rgba(9, 16, 30, 0.92);
+  box-shadow: 0 24px 60px rgba(2, 6, 23, 0.55);
+}
+
+.login-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.login-mark {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #22d3ee, #34d399);
+  color: #04121f;
+  font-weight: 800;
+  font-size: 20px;
+}
+
+.login-brand div {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+}
+
+.login-brand strong {
+  font-size: 18px;
+  letter-spacing: 0.08em;
+}
+
+.login-brand span {
+  font-size: 10px;
+  letter-spacing: 0.18em;
+  color: #7dd3fc;
+}
+
+.login-card h1 {
+  margin: 8px 0 0;
+  font-size: 24px;
+}
+
+.login-note {
+  margin: 0 0 4px;
+  font-size: 13px;
+  color: #94a3b8;
+}
+
+.login-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #94a3b8;
+}
+
+.login-field input {
+  padding: 10px 12px;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  border-radius: 8px;
+  background: #050a14;
+  color: #e2e8f0;
+  font-size: 14px;
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.login-field input:focus {
+  outline: 2px solid rgba(34, 211, 238, 0.5);
+  outline-offset: 1px;
+}
+
+.login-submit {
+  margin-top: 8px;
+  padding: 11px;
+  border: 0;
+  border-radius: 8px;
+  background: linear-gradient(135deg, #22d3ee, #34d399);
+  color: #04121f;
+  font-weight: 700;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.login-submit:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.login-error {
+  margin: 0;
+  padding: 9px 12px;
+  border: 1px solid rgba(248, 113, 113, 0.35);
+  border-radius: 8px;
+  background: rgba(127, 29, 29, 0.35);
+  color: #fca5a5;
+  font-size: 13px;
+}

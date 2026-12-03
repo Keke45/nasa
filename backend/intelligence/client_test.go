@@ -142,3 +142,33 @@ func TestSyncRegistrationDrainsBody(t *testing.T) {
 		t.Fatalf("SyncRegistration failed: %v", err)
 	}
 }
+
+func TestSyncReadingsPostsBatch(t *testing.T) {
+	var captured struct {
+		Readings []ReadingInput `json:"readings"`
+	}
+	server := httptest.NewServer(http.HandlerFunc(
+		func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/api/readings" {
+				t.Errorf("unexpected path: %s", r.URL.Path)
+			}
+			if err := json.NewDecoder(r.Body).Decode(&captured); err != nil {
+				t.Errorf("decode payload: %v", err)
+			}
+			w.WriteHeader(http.StatusCreated)
+		},
+	))
+	defer server.Close()
+
+	client := NewClient(server.URL, "secret", server.Client())
+	err := client.SyncReadings(context.Background(), []ReadingInput{
+		{AstronautID: "AST-001", HeartRate: 70},
+		{AstronautID: "AST-001", HeartRate: 72},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(captured.Readings) != 2 {
+		t.Fatalf("expected 2 readings, got %d", len(captured.Readings))
+	}
+}

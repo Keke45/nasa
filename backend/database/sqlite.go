@@ -103,6 +103,27 @@ func createTables(db *sql.DB) error {
 			(role = 'ASTRONAUT' AND astronaut_id IS NOT NULL)
 		)
 	);
+
+	-- Local audit copy of ingested telemetry. The intelligence engine's
+	-- database is the authoritative store for readings and analysis.
+	CREATE TABLE IF NOT EXISTS HealthReadings (
+		id TEXT PRIMARY KEY,
+		astronaut_id TEXT NOT NULL,
+		heart_rate INTEGER NOT NULL,
+		systolic_bp INTEGER NOT NULL,
+		diastolic_bp INTEGER NOT NULL,
+		body_temperature REAL NOT NULL,
+		oxygen_saturation REAL NOT NULL,
+		sleep_duration REAL NOT NULL,
+		physical_activity INTEGER NOT NULL,
+		fatigue_level INTEGER NOT NULL,
+		source TEXT NOT NULL,
+		recorded_at DATETIME NOT NULL,
+		UNIQUE(astronaut_id, recorded_at)
+	);
+
+	CREATE INDEX IF NOT EXISTS idx_health_readings_astronaut
+		ON HealthReadings(astronaut_id, recorded_at);
 	`
 
 	_, err := db.Exec(schema)

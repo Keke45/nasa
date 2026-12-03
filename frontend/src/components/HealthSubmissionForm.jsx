@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { submitTelemetry } from '../services/api';
 
 export default function HealthSubmissionForm({ astronautList }) {
   const [formData, setFormData] = useState({
@@ -16,16 +17,13 @@ export default function HealthSubmissionForm({ astronautList }) {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    setStatus(null);
     try {
-      const response = await fetch('/api/telemetry', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...formData, source: 'manual', recorded_at: new Date().toISOString() }),
+      await submitTelemetry({
+        ...formData,
+        source: 'manual',
+        recorded_at: new Date().toISOString(),
       });
-      if (!response.ok) {
-        const errorText = await response.text();
-        throw new Error(errorText || 'Validation failed on server');
-      }
       setStatus({ type: 'success', message: 'Health reading successfully ingested!' });
     } catch (err) {
       setStatus({ type: 'error', message: err.message });
@@ -51,7 +49,7 @@ export default function HealthSubmissionForm({ astronautList }) {
           >
             <option value="">-- Choose Astronaut --</option>
             {astronautList?.map(a => (
-              <option key={a.id} value={a.id}>{a.name} ({a.role})</option>
+              <option key={a.id} value={a.id}>{a.name}{a.role ? ` (${a.role})` : ''}</option>
             ))}
           </select>
         </div>
@@ -59,8 +57,8 @@ export default function HealthSubmissionForm({ astronautList }) {
         <div className="grid grid-cols-2 gap-4">
           <div>
             <label className="block text-xs font-mono uppercase text-slate-400 mb-1">Heart Rate (BPM)</label>
-            <input 
-              type="number" 
+            <input
+              type="number"
               className="w-full bg-slate-950 border border-slate-800 rounded p-2 text-sm font-mono"
               value={formData.heart_rate}
               onChange={(e) => setFormData({...formData, heart_rate: parseInt(e.target.value)})}
@@ -68,8 +66,8 @@ export default function HealthSubmissionForm({ astronautList }) {
           </div>
           <div>
             <label className="block text-xs font-mono uppercase text-slate-400 mb-1">Blood Oxygen (%)</label>
-            <input 
-              type="number" 
+            <input
+              type="number"
               step="0.1"
               className="w-full bg-slate-950 border border-slate-800 rounded p-2 text-sm font-mono"
               value={formData.oxygen_saturation}
@@ -80,9 +78,52 @@ export default function HealthSubmissionForm({ astronautList }) {
 
         <div className="grid grid-cols-2 gap-4">
           <div>
+            <label className="block text-xs font-mono uppercase text-slate-400 mb-1">Systolic BP (mmHg)</label>
+            <input
+              type="number"
+              className="w-full bg-slate-950 border border-slate-800 rounded p-2 text-sm font-mono"
+              value={formData.systolic_bp}
+              onChange={(e) => setFormData({...formData, systolic_bp: parseInt(e.target.value)})}
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-mono uppercase text-slate-400 mb-1">Diastolic BP (mmHg)</label>
+            <input
+              type="number"
+              className="w-full bg-slate-950 border border-slate-800 rounded p-2 text-sm font-mono"
+              value={formData.diastolic_bp}
+              onChange={(e) => setFormData({...formData, diastolic_bp: parseInt(e.target.value)})}
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-4">
+          <div>
+            <label className="block text-xs font-mono uppercase text-slate-400 mb-1">Body Temperature (C)</label>
+            <input
+              type="number"
+              step="0.1"
+              className="w-full bg-slate-950 border border-slate-800 rounded p-2 text-sm font-mono"
+              value={formData.body_temperature}
+              onChange={(e) => setFormData({...formData, body_temperature: parseFloat(e.target.value)})}
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-mono uppercase text-slate-400 mb-1">Physical Activity (min)</label>
+            <input
+              type="number"
+              className="w-full bg-slate-950 border border-slate-800 rounded p-2 text-sm font-mono"
+              value={formData.physical_activity}
+              onChange={(e) => setFormData({...formData, physical_activity: parseInt(e.target.value)})}
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-4">
+          <div>
             <label className="block text-xs font-mono uppercase text-slate-400 mb-1">Sleep Duration (Hours)</label>
-            <input 
-              type="number" 
+            <input
+              type="number"
               step="0.5"
               className="w-full bg-slate-950 border border-slate-800 rounded p-2 text-sm font-mono"
               value={formData.sleep_duration}
@@ -91,8 +132,8 @@ export default function HealthSubmissionForm({ astronautList }) {
           </div>
           <div>
             <label className="block text-xs font-mono uppercase text-slate-400 mb-1">Fatigue Level (1-10)</label>
-            <input 
-              type="number" 
+            <input
+              type="number"
               min="1" max="10"
               className="w-full bg-slate-950 border border-slate-800 rounded p-2 text-sm font-mono"
               value={formData.fatigue_level}

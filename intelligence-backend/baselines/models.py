@@ -14,6 +14,150 @@ from services.constants import (
 )
 
 
+class HealthAlert(models.Model):
+    """Persisted monitoring finding with an auditable lifecycle."""
+
+    SOURCE_BASELINE = "BASELINE"
+    SOURCE_CLINICAL = "CLINICAL"
+    SOURCE_ML = "ML"
+    SOURCE_CHOICES = [
+        (SOURCE_BASELINE, "Personal baseline"),
+        (SOURCE_CLINICAL, "Clinical threshold"),
+        (SOURCE_ML, "ML pattern"),
+    ]
+
+    STATUS_NEW = "NEW"
+    STATUS_ACKNOWLEDGED = "ACKNOWLEDGED"
+    STATUS_RESOLVED = "RESOLVED"
+    STATUS_DISMISSED = "DISMISSED"
+    STATUS_CHOICES = [
+        (STATUS_NEW, "New"),
+        (STATUS_ACKNOWLEDGED, "Acknowledged"),
+        (STATUS_RESOLVED, "Resolved"),
+        (STATUS_DISMISSED, "Dismissed"),
+    ]
+
+    SEVERITY_CHOICES = [
+        ("SEVERE", "Severe"),
+        ("ANOMALY", "Anomaly"),
+        ("WATCH", "Watch"),
+    ]
+
+    astronaut_id = models.CharField(max_length=64, db_index=True)
+    recorded_at = models.DateTimeField(db_index=True)
+    metric = models.CharField(max_length=64)
+    metric_label = models.CharField(max_length=128, blank=True)
+    source = models.CharField(
+        max_length=16,
+        choices=SOURCE_CHOICES,
+        default=SOURCE_BASELINE,
+    )
+    severity = models.CharField(max_length=16, choices=SEVERITY_CHOICES)
+    status = models.CharField(
+        max_length=16,
+        choices=STATUS_CHOICES,
+        default=STATUS_NEW,
+    )
+    current_value = models.FloatField(null=True, blank=True)
+    baseline_value = models.FloatField(null=True, blank=True)
+    z_score = models.FloatField(null=True, blank=True)
+    direction = models.CharField(max_length=16, blank=True)
+    difference = models.FloatField(null=True, blank=True)
+    baseline_status = models.CharField(max_length=16, blank=True)
+    baseline_version = models.PositiveIntegerField(null=True, blank=True)
+    observation = models.TextField(blank=True)
+    reason = models.TextField(blank=True)
+    contributing_factors = models.JSONField(default=list)
+    recommended_actions = models.JSONField(default=list)
+    dedupe_key = models.CharField(max_length=255, unique=True)
+    acknowledged_at = models.DateTimeField(null=True, blank=True)
+    acknowledged_by = models.CharField(max_length=128, blank=True)
+    resolved_at = models.DateTimeField(null=True, blank=True)
+    resolved_by = models.CharField(max_length=128, blank=True)
+    resolution_note = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-recorded_at", "-id"]
+        indexes = [
+            models.Index(fields=["status", "severity", "-recorded_at"]),
+            models.Index(fields=["astronaut_id", "-recorded_at"]),
+        ]
+
+    def __str__(self):
+        return f"{self.astronaut_id} {self.metric} {self.severity}"
+
+
+class Notification(models.Model):
+    """In-app or email delivery record for a monitoring alert."""
+
+    CHANNEL_IN_APP = "IN_APP"
+    CHANNEL_EMAIL = "EMAIL"
+    CHANNEL_CHOICES = [
+        (CHANNEL_IN_APP, "In-app"),
+        (CHANNEL_EMAIL, "Email"),
+    ]
+
+    STATUS_SENT = "SENT"
+    STATUS_FAILED = "FAILED"
+    STATUS_CHOICES = [
+        (STATUS_SENT, "Sent"),
+        (STATUS_FAILED, "Failed"),
+    ]
+
+    astronaut_id = models.CharField(max_length=64, db_index=True)
+    alert = models.ForeignKey(
+        HealthAlert,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="notifications",
+    )
+    channel = models.CharField(
+        max_length=16,
+        choices=CHANNEL_CHOICES,
+        default=CHANNEL_IN_APP,
+    )
+    category = models.CharField(max_length=64, default="Health alert")
+    title = models.CharField(max_length=255)
+    body = models.TextField(blank=True)
+    severity = models.CharField(max_length=16, blank=True)
+    delivery_status = models.CharField(
+        max_length=16,
+        choices=STATUS_CHOICES,
+        default=STATUS_SENT,
+    )
+    error = models.TextField(blank=True)
+    is_read = models.BooleanField(default=False)
+    read_at = models.DateTimeField(null=True, blank=True)
+    dedupe_key = models.CharField(max_length=255, unique=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        indexes = [
+            models.Index(fields=["astronaut_id", "is_read", "-created_at"]),
+        ]
+
+    def __str__(self):
+        return f"{self.astronaut_id}: {self.title}"
+
+
+class NotificationPreference(models.Model):
+    """Per-astronaut portal notification preferences."""
+
+    astronaut_id = models.CharField(max_length=64, unique=True)
+    health_alerts = models.BooleanField(default=True)
+    sleep_reminders = models.BooleanField(default=True)
+    weekly_summary = models.BooleanField(default=True)
+    medical_messages = models.BooleanField(default=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"Preferences for {self.astronaut_id}"
+
+
 class HealthReading(models.Model):
     astronaut_id = models.CharField(max_length=64, db_index=True)
     recorded_at = models.DateTimeField(db_index=True)

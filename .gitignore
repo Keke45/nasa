@@ -1,0 +1,7 @@
+# Runtime configuration and local secrets
+.env
+
+# Runtime SQLite databases (identity store and local telemetry audit copy)
+backend/data/
+backend/*.db
+*.db-journal

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   InfoNote,
   Panel,
@@ -71,11 +71,42 @@ function Toggle({ checked, onChange, label }) {
   )
 }
 
-export default function SettingsView({ profile, analysis, readings }) {
+export default function SettingsView({
+  profile,
+  astronautId,
+  analysis,
+  readings,
+}) {
   const [preferences, setPreferences] = useState(loadPreferences)
   const [saved, setSaved] = useState(true)
 
-  function updatePreference(key, value) {
+  useEffect(() => {
+    let active = true
+    if (!astronautId) return undefined
+
+    getNotificationPreferences(astronautId)
+      .then((body) => {
+        if (!active) return
+        const next = { ...DEFAULT_PREFERENCES, ...body }
+        setPreferences(next)
+        setSaved(true)
+        try {
+          window.localStorage.setItem(
+            STORAGE_KEY,
+            JSON.stringify(next),
+          )
+        } catch {}
+      })
+      .catch(() => {
+        if (active) setSaved(false)
+      })
+
+    return () => {
+      active = false
+    }
+  }, [astronautId])
+
+  async function updatePreference(key, value) {
     const next = { ...preferences, [key]: value }
     setPreferences(next)
     setSaved(false)
@@ -85,6 +116,10 @@ export default function SettingsView({ profile, analysis, readings }) {
         STORAGE_KEY,
         JSON.stringify(next),
       )
+    } catch {}
+
+    try {
+      await saveNotificationPreferences(astronautId, next)
       setSaved(true)
     } catch {
       setSaved(false)
@@ -154,7 +189,7 @@ export default function SettingsView({ profile, analysis, readings }) {
                 saved ? 'is-saved' : ''
               }`}
             >
-              {saved ? 'Saved on this device' : 'Not saved'}
+              {saved ? 'Saved to your account' : 'Not saved'}
             </span>
           }
         />
@@ -178,8 +213,8 @@ export default function SettingsView({ profile, analysis, readings }) {
         </div>
 
         <InfoNote>
-          These preferences are stored on this device for the portal
-          display. Mission medical notifications are delivered
+          These preferences are saved to your account and cached on
+          this device. Mission medical notifications are delivered
           according to mission operations procedures.
         </InfoNote>
       </Panel>
@@ -216,7 +251,8 @@ export default function SettingsView({ profile, analysis, readings }) {
           <div>
             <span>Assessment status</span>
             <strong>
-              {analysis.summary.anomaly.highest_severity}
+              {analysis.summary.overall_highest_severity ??
+                analysis.summary.anomaly?.highest_severity}
             </strong>
           </div>
         </div>

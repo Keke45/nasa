@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"os"
+	"time"
 
 	"astronaut-health-intelligence/astronauts"
+	"astronaut-health-intelligence/auth"
 	"astronaut-health-intelligence/database"
 	"astronaut-health-intelligence/health"
 	"astronaut-health-intelligence/intelligence"
@@ -41,40 +44,106 @@ func healthHandler(db *sql.DB) http.HandlerFunc {
 	}
 }
 
+func withCORS(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set(
+			"Access-Control-Allow-Methods",
+			"GET, POST, PUT, DELETE, OPTIONS",
+		)
+		w.Header().Set(
+			"Access-Control-Allow-Headers",
+			"Content-Type, Authorization",
+		)
+
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+
+		next.ServeHTTP(w, r)
+	})
+}
+
 func main() {
-	// Open the shared database and ensure the full schema exists.
 	db, err := database.Initialize()
 	if err != nil {
 		log.Fatalf("Failed to initialize database: %v", err)
 	}
-	database.DB = db
-	defer database.DB.Close()
+	defer db.Close()
+
+	secret := auth.SecretFromEnv()
+	if secret == auth.DefaultSecret {
+		log.Println(
+			"WARNING: AUTH_SECRET is unset; using an insecure development default",
+		)
+	}
+
+	if err := auth.SeedPersonnel(
+		db,
+		os.Getenv("ADMIN_USERNAME"),
+		os.Getenv("ADMIN_PASSWORD"),
+	); err != nil {
+		log.Printf("personnel seed skipped: %v", err)
+	}
 
 	intelligenceClient := intelligence.NewClientFromEnv()
-
 	mux := http.NewServeMux()
 
-	// Register health check route
-	mux.HandleFunc("/api/health", healthHandler(database.DB))
+	// Public routes.
+	mux.HandleFunc("/api/health", healthHandler(db))
+	mux.HandleFunc("/api/auth/login", auth.LoginHandler(
+		db,
+		secret,
+		12*time.Hour,
+	))
 
-	// Astronaut collection: GET lists astronauts, POST registers one
-	mux.HandleFunc(
-		"/api/astronauts",
-		astronauts.AstronautsCollectionHandler(database.DB, intelligenceClient),
+	// Authenticated identity routes.
+	mux.HandleFunc("/api/auth/me", auth.RequireAuth(secret, auth.MeHandler()))
+
+	astronautsHandler := astronauts.AstronautsCollectionHandler(
+		db,
+		intelligenceClient,
 	)
+	mux.HandleFunc("/api/astronauts", func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodPost:
+			auth.RequireRole(secret, "PERSONNEL", astronautsHandler)(w, r)
+		case http.MethodGet:
+			auth.RequireAuth(secret, astronautsHandler)(w, r)
+		default:
+			astronautsHandler(w, r)
+		}
+	})
 
-	// Registered astronaut health profiles
 	mux.HandleFunc(
 		"/api/health-profiles",
-		health.ListHealthProfilesHandler(database.DB),
+		auth.RequireRole(
+			secret,
+			"PERSONNEL",
+			health.ListHealthProfilesHandler(db),
+		),
 	)
 
-	// Register telemetry ingestion routes
-	health.RegisterHandlers(mux)
+	mux.HandleFunc(
+		"/api/telemetry",
+		auth.RequireAuth(
+			secret,
+			health.TelemetryHandler(db, intelligenceClient),
+		),
+	)
+
+	mux.HandleFunc(
+		"/api/simulator",
+		auth.RequireAuth(
+			secret,
+			health.SimulatorHandler(db, intelligenceClient),
+		),
+	)
 
 	log.Println("Astronaut Health Intelligence API running on :8080")
 
-	if err := http.ListenAndServe(":8080", mux); err != nil {
+	if err := http.ListenAndServe(":8080", withCORS(mux)); err != nil {
 		log.Fatal("Server failed:", err)
 	}
 }

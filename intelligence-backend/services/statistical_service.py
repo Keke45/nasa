@@ -26,6 +26,11 @@ from services.anomaly_service import (
     evaluate_reading_anomalies,
     summarize_anomalies,
 )
+from services.clinical_service import (
+    SEVERITY_RANK,
+    evaluate_clinical_thresholds,
+    summarize_clinical,
+)
 from services.comparison_service import (
     compare_reading,
     summarize_comparisons,
@@ -316,6 +321,7 @@ def analyze_statistics(
         recent_values_by_metric=recent_values,
         rules=anomaly_rules,
     )
+    clinical_findings = evaluate_clinical_thresholds(reading)
     trends = {
         metric: predict_trend(
             rows,
@@ -341,10 +347,35 @@ def analyze_statistics(
 
     comparison_summary = summarize_comparisons(comparisons)
     anomaly_summary = summarize_anomalies(anomalies)
+    clinical_summary = summarize_clinical(clinical_findings)
     trend_counts = {}
     for trend in trends.values():
         direction = trend["direction"]
         trend_counts[direction] = trend_counts.get(direction, 0) + 1
+
+    severities = [
+        anomaly_summary["highest_severity"],
+        clinical_summary["highest_severity"],
+    ]
+    if ml_anomaly.get("is_anomaly") is True:
+        severities.append("ANOMALY")
+    overall_highest = max(
+        severities,
+        key=lambda severity: SEVERITY_RANK.get(severity, 0),
+    )
+
+    warnings = _warnings(
+        reading,
+        baselines,
+        snapshot,
+        trends,
+        ml_anomaly,
+    )
+    warnings.append(
+        "Clinical threshold checks are decision support only and are not "
+        "a diagnosis or a substitute for assessment by mission medical "
+        "personnel."
+    )
 
     return {
         "astronaut_id": str(astronaut_id),
@@ -352,10 +383,13 @@ def analyze_statistics(
         "baseline": _baseline_payload(baselines, snapshot),
         "comparisons": comparisons,
         "anomalies": anomalies,
+        "clinical_findings": clinical_findings,
         "trends": trends,
         "summary": {
             "comparison": comparison_summary,
             "anomaly": anomaly_summary,
+            "clinical": clinical_summary,
+            "overall_highest_severity": overall_highest,
             "trend_directions": trend_counts,
             "ml_anomaly": {
                 "status": ml_anomaly["status"],
@@ -364,16 +398,11 @@ def analyze_statistics(
             },
             "requires_review": (
                 anomaly_summary["alert_count"] > 0
+                or clinical_summary["alert_count"] > 0
                 or ml_anomaly.get("is_anomaly") is True
             ),
         },
         "ml_anomaly": ml_anomaly,
-        "warnings": _warnings(
-            reading,
-            baselines,
-            snapshot,
-            trends,
-            ml_anomaly,
-        ),
+        "warnings": warnings,
         "generated_at": timezone.now().isoformat(),
     }
